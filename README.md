@@ -26,6 +26,18 @@ uv run main.py
 
 Ctrl-C stops a running turn. Ctrl-D exits at the prompt.
 
+### Certificate errors
+
+If Python reports `CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate`, try:
+
+```sh
+uv run --with certifi main.py --chat-only
+```
+
+This makes [certifi](https://pypi.org/project/certifi/)'s public roots available alongside [Python's default trusted certificates](https://docs.python.org/3/library/ssl.html#ssl.create_default_context). Omit `--chat-only` to enable the tools. An explicit `SSL_CERT_FILE` or `SSL_CERT_DIR` takes precedence and disables the extra bundle.
+
+If that fails too, check your clock and any VPN or proxy that inspects HTTPS. Ask the network administrator for the correct CA bundle on a managed network. Keep certificate verification enabled.
+
 ## Other endpoints
 
 Set `AGENT_MODEL` to change the model and `AGENT_URL` to override the full endpoint URL. Paths ending in `/responses` select Responses. Other paths use the existing Chat Completions format. Use `AGENT_API_KEY` for a custom endpoint. The agent only picks up `OPENAI_API_KEY` automatically for `https://api.openai.com/`.

@@ -3,6 +3,7 @@ import base64
 import getpass
 import json
 import os
+import ssl
 import subprocess
 import sys
 import time
@@ -26,6 +27,20 @@ SUMMARIZE = (
     "what the user wants, their latest request word for word, what you did and "
     "found (exact paths, commands and values that matter), and what is left to do."
 )
+
+
+def tls_context():
+    # Some Python builds on older Macs have no usable root certificates.
+    # Keep the system roots and respect any explicitly configured trust store.
+    context = ssl.create_default_context()
+    if "SSL_CERT_FILE" in os.environ or "SSL_CERT_DIR" in os.environ:
+        return context
+    try:
+        import certifi
+    except ModuleNotFoundError:
+        return context
+    context.load_verify_locations(cafile=certifi.where())
+    return context
 
 
 def function(name, description, argument):
@@ -93,6 +108,7 @@ def reply_text(items):
 class Agent:
     def __init__(self, chat_only=False):
         self.api_key = API_KEY
+        self.tls = tls_context() if urlsplit(URL).scheme == "https" else None
         self.responses = urlsplit(URL).path.rstrip("/").endswith("/responses")
         self.history = new_history()
         self.tokens = 0  # size of the conversation, as the model last counted it
@@ -247,7 +263,7 @@ class Agent:
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         request = urllib.request.Request(URL, data=json.dumps(body).encode(), headers=headers)
-        with urllib.request.urlopen(request, timeout=300) as response:
+        with urllib.request.urlopen(request, timeout=300, context=self.tls) as response:
             reply = json.load(response)
         if self.responses and reply.get("status", "completed") != "completed":
             details = reply.get("incomplete_details") or reply.get("error")
@@ -372,6 +388,17 @@ def main():
                 )
         except (urllib.error.URLError, TimeoutError, RuntimeError) as error:
             print(error, file=sys.stderr)
+            reason = getattr(error, "reason", None)
+            if isinstance(reason, ssl.SSLCertVerificationError) and getattr(
+                reason, "verify_code", None
+            ) in (2, 20, 21):
+                print(
+                    "Python could not verify the certificate issuer. "
+                    "Try restarting with uv run --with certifi main.py"
+                    + (" --chat-only" if args.chat_only else "")
+                    + " or check the certificate settings in the README.",
+                    file=sys.stderr,
+                )
 
 
 if __name__ == "__main__":

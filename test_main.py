@@ -3,11 +3,12 @@
 import io
 import json
 import os
+import ssl
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import main
 
@@ -28,6 +29,33 @@ def call(name, **arguments):
         "name": name,
         "arguments": json.dumps(arguments),
     }
+
+
+class TrustTests(unittest.TestCase):
+    def test_without_certifi(self):
+        with patch.dict(os.environ, {}, clear=True), patch.dict("sys.modules", {"certifi": None}):
+            context = main.tls_context()
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+
+    def test_certifi_supplements_defaults(self):
+        certifi = Mock()
+        certifi.where.return_value = "roots.pem"
+        with patch.dict(os.environ, {}, clear=True), patch.dict(
+            "sys.modules", {"certifi": certifi}
+        ):
+            with patch.object(ssl, "create_default_context") as factory:
+                self.assertIs(main.tls_context(), factory.return_value)
+                factory.return_value.load_verify_locations.assert_called_once_with(
+                    cafile="roots.pem"
+                )
+
+    def test_explicit_ca_wins(self):
+        for key in ("SSL_CERT_DIR", "SSL_CERT_FILE"):
+            with self.subTest(key=key), patch.dict(os.environ, {key: "custom"}, clear=True):
+                with patch.object(ssl, "create_default_context") as factory:
+                    self.assertIs(main.tls_context(), factory.return_value)
+                    factory.return_value.load_verify_locations.assert_not_called()
 
 
 class AgentTest(unittest.TestCase):
@@ -56,6 +84,9 @@ class AgentTest(unittest.TestCase):
     def respond(self, request, **options):
         self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
         self.assertEqual(request.full_url, main.URL)
+        if request.full_url.startswith("https:"):
+            self.assertTrue(options["context"].check_hostname)
+            self.assertEqual(options["context"].verify_mode, ssl.CERT_REQUIRED)
         self.requests.append(json.loads(request.data))
         reply = self.replies.pop(0)
         if isinstance(reply, list):
